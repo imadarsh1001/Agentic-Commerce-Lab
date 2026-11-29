@@ -1,0 +1,35 @@
+[project]
+name = "multi-agent-ecommerce"
+version = "0.1.0"
+description = "Multi-agent analytics over the Olist e-commerce dataset: text-to-SQL via LangGraph + DuckDB, served through Streamlit."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "langgraph>=0.2",
+    "langgraph-checkpoint-sqlite>=2.0",
+    "langchain>=0.3",
+    "langchain-groq>=0.2",
+    "duckdb>=1.0",
+    "sqlglot>=25",
+    "pandas>=2.0",
+    "matplotlib>=3.8",
+    "streamlit>=1.36",
+    "python-dotenv>=1.0",
+    "pyyaml>=6.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/multi_agent_ecommerce"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
