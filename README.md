@@ -1,7 +1,103 @@
 # Olist Multiagent E-commerce Analytics
 
-Multi-agent analytics over the [Olist Brazilian E-commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce):
-a LangGraph supervisor team answers business questions via text-to-SQL over a local DuckDB
-warehouse, with computed tables and charts served through a Streamlit chat UI.
+A production-style multi-agent analytics system over the
+[Olist Brazilian E-commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
+(~100k orders, 2016-09 → 2018-10): a LangGraph supervisor team answers business
+questions via **text-to-SQL over a local DuckDB warehouse**, producing computed
+tables and charts in a Streamlit chat UI. LLM: Groq (`llama-3.3-70b-versatile`
+by default).
 
-> Setup and usage docs arrive in M5 — see plan milestones.
+```
+                          ┌──────────────┐
+ user question ──────────▶│  supervisor  │──────────────┐
+                          └──────┬───────┘              │ every decision via
+                    ┌────────────┴────────────┐         │ structured Route
+                    ▼                         ▼         │ output
+             ┌────────────┐           ┌────────────┐    │
+             │  analyst   │           │    viz     │    │
+             │ run_sql()  │           │ run_sql()  │    │
+             │            │           │create_chart│    │
+             └─────┬──────┘           └─────┬──────┘    │
+                   └──────────┬─────────────┘           │
+                              ▼                         ▼
+                        (loop, ≤ 8 hops)        ┌────────────┐
+                          budget exhausted ────▶│  reporter  │──▶ markdown answer
+                                                └────────────┘    + chart PNGs
+```
+
+## Architecture
+
+- **Data layer** — `data/raw/*.csv` → typed DuckDB tables (`data/warehouse/olist.duckdb`)
+  plus two **gold views** the agents query (`orders_enriched`, `order_items_enriched`)
+  and a cleaned `geo_by_zip`. Integrity counts and key-uniqueness are asserted on build.
+- **Sandboxed `run_sql`** — defense in depth: read-only connection with
+  `enable_external_access=false` + `memory_limit=1GB`; sqlglot **allowlist**
+  (single SELECT/WITH/set-op only — DDL/DML/ATTACH/COPY rejected); auto-LIMIT 1000;
+  20s worker-thread timeout with `cursor.interrupt()`; fresh `.cursor()` per call;
+  DuckDB errors returned verbatim so the agent self-corrects.
+- **Charts by spec, not code** — `create_chart(result_id, type, x, y)` renders cached
+  results declaratively; no arbitrary-code execution anywhere.
+- **Team graph** — supervisor routes with structured output; a **deterministic**
+  `iterations ≥ MAX_HOPS → reporter` edge guarantees the user always gets an answer;
+  message-window trimming keeps long chats inside Groq context; `SqliteSaver`
+  (`check_same_thread=False`) persists each conversation by `thread_id`.
+- **Reliability** — model `max_retries` (Groq 429 backoff), structured logging of every
+  hop and tool call, friendly error bubbles in the UI.
+
+## Setup
+
+Requires [uv](https://docs.astral.sh/uv/) and Python ≥ 3.10 (managed by uv).
+
+```bash
+uv sync                          # create .venv, install everything
+cp .env.example .env             # then paste your key from https://console.groq.com/keys
+```
+
+The dataset must exist at `data/raw/` (gitignored — download the Kaggle files there;
+`uv run python scripts/load_data.py` builds the warehouse and prints integrity counts).
+
+## Usage
+
+```bash
+uv run streamlit run src/multi_agent_ecommerce/ui/app.py   # chat UI (recommended)
+uv run python main.py                                      # terminal chat
+uv run python scripts/eval_questions.py                    # agent eval vs ground truth
+uv run pytest                                              # deterministic tests (no LLM)
+```
+
+The eval suite scores 10 business questions against pandas **ground-truth oracles**
+computed independently of the warehouse; numbers match within 1% tolerance.
+Typical result on Groq's free tier: pass-rate printed at the end —
+iterate `agents/prompts.py` if it drops below 80%.
+
+## Project layout
+
+```
+src/multi_agent_ecommerce/
+  data/       warehouse.py (sandboxed connect, ensure_db), loader.py
+  agents/     supervisor.py, analyst.py, viz.py, reporter.py, prompts.py, windowing.py
+  tools/      sql_exec.py, charts.py
+  graph.py    StateGraph assembly (budget edge, trimming, checkpointing)
+  evaluation/ ground_truth.py, runner.py, questions.yaml
+  ui/         app.py (Streamlit), cli.py (REPL)
+tests/        deterministic tests: warehouse, sandbox, charts, graph logic, eval scoring
+scripts/      load_data.py, eval_questions.py
+notebooks/    thin exploration notebooks (import the package, no logic)
+```
+
+## Known dataset quirks (encoded in prompts + tests)
+
+- `customer_id` is unique **per order**; `customer_unique_id` identifies a person
+  (repeat-customer questions must use the latter).
+- `review_id` repeats across rows; `orders_enriched.review_score` is deduplicated
+  to the latest review per order.
+- 8 delivered orders have no delivery timestamp; 2 Portuguese categories
+  (`portateis_cozinha_e_preparadores_de_alimentos`, `pc_gamer`) lack English
+  translations (24 items).
+- Revenue = `price + freight_value`; installments are informational, never multiplied.
+
+## Attribution
+
+Dataset: [Olist Brazilian E-commerce](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
+by Olist (Kaggle), used under its published terms — for study/analytics use.
+Review translation file from the Kaggle community. Not affiliated with Olist.

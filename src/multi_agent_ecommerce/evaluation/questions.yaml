@@ -1,0 +1,39 @@
+- id: delivered_revenue_total
+  question: "What was Olist's total delivered revenue (price plus freight), in BRL?"
+  oracle: delivered_revenue_total
+
+- id: delivered_revenue_by_year
+  question: "What was the delivered revenue for each year, 2016, 2017 and 2018?"
+  oracle: delivered_revenue_by_year
+
+- id: top_category_revenue
+  question: "Which product category generated the most delivered revenue, and how much?"
+  oracle: top_category_revenue
+
+- id: late_delivered_orders
+  question: "How many delivered orders arrived later than the estimated delivery date?"
+  oracle: late_delivered_orders
+
+- id: average_review_score
+  question: "What is the average review score across all reviews?"
+  oracle: average_review_score
+
+- id: credit_card_payment_share
+  question: "What percentage of total payment value was paid by credit card?"
+  oracle: credit_card_payment_share
+
+- id: unique_customers
+  question: "How many unique customers has Olist had?"
+  oracle: unique_customers
+
+- id: repeat_customers
+  question: "How many customers placed more than one order with Olist?"
+  oracle: repeat_customers
+
+- id: average_delivery_delay_days
+  question: "On average, how many days do delivered orders arrive before or after the estimated date?"
+  oracle: average_delivery_delay_days
+
+- id: best_month_revenue
+  question: "Which month had the highest delivered revenue, and what was the value?"
+  oracle: best_month_revenue
