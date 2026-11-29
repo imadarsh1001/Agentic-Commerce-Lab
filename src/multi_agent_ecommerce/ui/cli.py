@@ -1,4 +1,4 @@
-"""Minimal terminal REPL for headless runs.
+"""Terminal REPL driving the full supervisor team.
 
 Usage: uv run python -m multi_agent_ecommerce.ui.cli
 """
@@ -8,22 +8,23 @@ from __future__ import annotations
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from multi_agent_ecommerce import config
-from multi_agent_ecommerce.agents.analyst import make_analyst
 from multi_agent_ecommerce.data import warehouse
+from multi_agent_ecommerce.graph import get_graph
 from multi_agent_ecommerce.logging_setup import setup_logging
 
 
 def _print_trace(messages) -> None:
-    """Compact trace of every tool call + truncated tool output."""
+    """Compact trace of node hops, tool calls and truncated tool output."""
     for msg in messages:
         if isinstance(msg, AIMessage) and msg.tool_calls:
             for call in msg.tool_calls:
-                query = call["args"].get("query", "")
-                first_line = query.splitlines()[0][:100] if query else ""
-                print(f"  -> run_sql: {first_line}")
+                args = call["args"]
+                if "query" in args:
+                    print(f"  -> run_sql: {args['query'].splitlines()[0][:100]}")
+                else:
+                    print(f"  -> create_chart: {args}")
         elif isinstance(msg, ToolMessage):
-            content = msg.content or ""
-            first_line = str(content).splitlines()[0][:100]
+            first_line = str(msg.content).splitlines()[0][:110]
             print(f"  <- {first_line}")
 
 
@@ -38,9 +39,9 @@ def main() -> int:
         return 1
 
     warehouse.ensure_db()
-    agent = make_analyst()
+    graph = get_graph()
 
-    print("Olist analyst CLI — type a question ('exit' to quit)")
+    print("Olist analytics team — type a question ('exit' to quit)")
     while True:
         try:
             question = input("\nyou> ").strip()
@@ -52,11 +53,13 @@ def main() -> int:
         if question.lower() in {"exit", "quit"}:
             return 0
 
-        result = agent.invoke(
+        result = graph.invoke(
             {"messages": [HumanMessage(content=question)]},
             config={"configurable": {"thread_id": "cli"}},
         )
         _print_trace(result["messages"])
+        for path in result.get("turn_artifacts") or []:
+            print(f"  [chart] {path}")
         final = result["messages"][-1].content
         print(f"\nassistant> {final}")
 
