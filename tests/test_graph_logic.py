@@ -1,8 +1,10 @@
 """Graph logic tests: windowing, routing budget, chart-path extraction."""
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from multi_agent_ecommerce import config
+from multi_agent_ecommerce.agents import reporter, supervisor
+from multi_agent_ecommerce.agents.supervisor import Route
 from multi_agent_ecommerce.agents.windowing import window_messages
 from multi_agent_ecommerce.graph import (
     CHART_SAVED_PREFIX,
@@ -72,3 +74,42 @@ def test_graph_compiles_without_llm_calls():
     graph = build_graph()
     nodes = set(graph.get_graph().nodes)
     assert {"begin_turn", "supervisor", "analyst", "viz", "reporter"} <= nodes
+
+
+def test_supervisor_input_closes_with_decision_request(monkeypatch):
+    captured = {}
+
+    class FakeLLM:
+        def invoke(self, messages, config=None):
+            captured["messages"] = messages
+            return Route(destination="analyst", instruction="compute revenue")
+
+    monkeypatch.setattr(supervisor, "make_supervisor_llm", lambda: FakeLLM())
+
+    decision = supervisor.decide_route([HumanMessage(content="q")])
+
+    assert decision.destination == "analyst"
+    assert isinstance(captured["messages"][0], SystemMessage)
+    assert isinstance(captured["messages"][-1], HumanMessage)
+    assert captured["messages"][-1].content == supervisor.ROUTE_REQUEST
+
+
+def test_reporter_input_closes_with_final_answer_request(monkeypatch):
+    captured = {}
+
+    class FakeLLM:
+        def invoke(self, messages, config=None):
+            captured["messages"] = messages
+            return AIMessage(content="report")
+
+    monkeypatch.setattr(reporter, "make_llm", lambda: FakeLLM())
+
+    result = reporter.write_report(
+        [HumanMessage(content="q")], handoff="present the result", turn_artifacts=[]
+    )
+
+    assert result.content == "report"
+    assert isinstance(captured["messages"][0], SystemMessage)
+    assert "present the result" in captured["messages"][0].content
+    assert isinstance(captured["messages"][-1], HumanMessage)
+    assert captured["messages"][-1].content == reporter.FINAL_ANSWER_REQUEST
