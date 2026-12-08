@@ -14,9 +14,25 @@ CHARTS_DIR = PROJECT_ROOT / "outputs" / "charts"
 
 load_dotenv(PROJECT_ROOT / ".env")
 
-NUMES_API_KEY = os.getenv("NUMES_API_KEY", "")
+LLM_API_KEY = os.getenv("LLM_API_KEY") or os.getenv("NUMES_API_KEY", "")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.numes.ai/api/v1")
-LLM_MODEL = os.getenv("LLM_MODEL", "deepseek/deepseek-v4.1-flash")
+LLM_MODEL = os.getenv("LLM_MODEL", "deepseek/deepseek-v4.1-flash:free")
+LLM_REASONING_EFFORT = os.getenv("LLM_REASONING_EFFORT") or None
+
+# Fallback: Cloudflare Workers AI (OpenAI-compatible endpoint)
+CF_ACCOUNT_ID = os.getenv("CF_ACCOUNT_ID", "")
+CF_API_TOKEN = os.getenv("CF_API_TOKEN") or os.getenv("CF_AIG_TOKEN", "")
+WORKERS_AI_MODEL = os.getenv("WORKERS_AI_MODEL", "@cf/openai/gpt-oss-120b")
+WORKERS_AI_BASE_URL = os.getenv("WORKERS_AI_BASE_URL") or (
+    f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1"
+)
+
+# Numes retry budget, then Workers AI retries; cooldown skips dead Numes.
+LLM_RETRIES = int(os.getenv("LLM_RETRIES", "5"))
+LLM_RETRY_BUDGET_S = float(os.getenv("LLM_RETRY_BUDGET_S", "120"))
+LLM_RETRY_BASE_S = float(os.getenv("LLM_RETRY_BASE_S", "1"))
+LLM_FALLBACK_RETRIES = int(os.getenv("LLM_FALLBACK_RETRIES", "2"))
+LLM_FALLBACK_COOLDOWN_S = int(os.getenv("LLM_FALLBACK_COOLDOWN_S", "600"))
 
 # Agent tuning
 LLM_TIMEOUT_S = 90  # a hung model request must not stall a turn for minutes

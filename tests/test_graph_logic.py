@@ -9,6 +9,7 @@ from multi_agent_ecommerce.agents.windowing import window_messages
 from multi_agent_ecommerce.graph import (
     CHART_SAVED_PREFIX,
     _chart_paths,
+    _message_trace,
     begin_turn,
     build_graph,
     route_after_supervisor,
@@ -56,6 +57,29 @@ def test_begin_turn_resets_per_turn_fields():
     assert patch["iterations"] == 0
     assert patch["turn_artifacts"] == "__reset__"
     assert patch["handoff"] == ""
+    assert patch["trace"] == "__reset__"
+
+
+def test_message_trace_extracts_reasoning_calls_and_results():
+    msgs = [
+        AIMessage(
+            content="",
+            additional_kwargs={"reasoning": "think"},
+            tool_calls=[
+                {"name": "run_sql", "args": {"query": "SELECT 1"}, "id": "c1"}
+            ],
+        ),
+        ToolMessage(content="rows", name="run_sql", tool_call_id="c1"),
+        AIMessage(content="done"),
+    ]
+    items = _message_trace(msgs)
+    assert [item["kind"] for item in items] == [
+        "reasoning",
+        "tool_call",
+        "tool_result",
+    ]
+    assert items[1]["args"] == {"query": "SELECT 1"}
+    assert items[2]["name"] == "run_sql"
 
 
 def test_chart_paths_extracted_from_tool_messages():
@@ -82,13 +106,14 @@ def test_supervisor_input_closes_with_decision_request(monkeypatch):
     class FakeLLM:
         def invoke(self, messages, config=None):
             captured["messages"] = messages
-            return Route(destination="analyst", instruction="compute revenue")
+            return Route(destination="analyst", instruction="compute revenue"), "why"
 
-    monkeypatch.setattr(supervisor, "make_supervisor_llm", lambda: FakeLLM())
+    monkeypatch.setattr(supervisor, "make_supervisor_llm", lambda *_: FakeLLM())
 
-    decision = supervisor.decide_route([HumanMessage(content="q")])
+    decision, reasoning = supervisor.decide_route([HumanMessage(content="q")])
 
     assert decision.destination == "analyst"
+    assert reasoning == "why"
     assert isinstance(captured["messages"][0], SystemMessage)
     assert isinstance(captured["messages"][-1], HumanMessage)
     assert captured["messages"][-1].content == supervisor.ROUTE_REQUEST
@@ -102,7 +127,7 @@ def test_reporter_input_closes_with_final_answer_request(monkeypatch):
             captured["messages"] = messages
             return AIMessage(content="report")
 
-    monkeypatch.setattr(reporter, "make_llm", lambda: FakeLLM())
+    monkeypatch.setattr(reporter, "make_llm", lambda *_: FakeLLM())
 
     result = reporter.write_report(
         [HumanMessage(content="q")], handoff="present the result", turn_artifacts=[]

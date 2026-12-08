@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from multi_agent_ecommerce.agents.analyst import make_llm
+from multi_agent_ecommerce.agents.llm import PRIMARY, make_llm
 from multi_agent_ecommerce.agents.prompts import REPORTER_PROMPT
 from multi_agent_ecommerce.agents.windowing import window_messages
 
@@ -20,7 +20,13 @@ FINAL_ANSWER_REQUEST = (
 )
 
 
-def write_report(conversation: list, handoff: str, turn_artifacts: list[str], config=None):
+def write_report(
+    conversation: list,
+    handoff: str,
+    turn_artifacts: list[str],
+    config=None,
+    backend: str = PRIMARY,
+):
     """Compose the final answer from the coordinator handoff + evidence."""
     system = REPORTER_PROMPT
     if handoff:
@@ -28,7 +34,7 @@ def write_report(conversation: list, handoff: str, turn_artifacts: list[str], co
     if turn_artifacts:
         paths = "\n".join(f"- {p}" for p in turn_artifacts)
         system += f"\n\n## Charts produced this turn\n{paths}"
-    return make_llm().invoke(
+    return make_llm(backend).invoke(
         [SystemMessage(content=system)]
         + window_messages(conversation, max_tool_chars=REPORTER_TOOL_CHARS)
         + [HumanMessage(content=FINAL_ANSWER_REQUEST)],

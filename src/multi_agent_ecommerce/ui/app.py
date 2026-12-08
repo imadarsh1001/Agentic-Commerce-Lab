@@ -9,12 +9,12 @@ import logging
 import uuid
 
 import streamlit as st
-from langchain_core.messages import AIMessage, HumanMessage
 
 from multi_agent_ecommerce import config
 from multi_agent_ecommerce.data import warehouse
 from multi_agent_ecommerce.graph import get_graph
 from multi_agent_ecommerce.logging_setup import setup_logging
+from multi_agent_ecommerce.ui.trace import render_trace
 
 logger = logging.getLogger(__name__)
 
@@ -38,28 +38,18 @@ def _init() -> None:
         _new_thread()
 
 
-def _sql_used(messages) -> list[str]:
-    """Extract the run_sql queries the team executed since the last user turn."""
-    start = max(
-        (i for i, m in enumerate(messages) if isinstance(m, HumanMessage)),
-        default=-1,
+def _has_backend() -> bool:
+    return bool(config.LLM_API_KEY) or bool(
+        config.CF_ACCOUNT_ID and config.CF_API_TOKEN
     )
-    queries = []
-    for msg in messages[start + 1:]:
-        if isinstance(msg, AIMessage):
-            for call in msg.tool_calls or []:
-                if call.get("name") == "run_sql":
-                    queries.append(call["args"].get("query", ""))
-    return queries
 
 
 def _render_history() -> None:
     for entry in st.session_state["history"]:
         with st.chat_message(entry["role"]):
-            if entry["role"] == "assistant" and entry.get("sql"):
-                with st.expander("SQL used"):
-                    for q in entry["sql"]:
-                        st.code(q, language="sql")
+            if entry["role"] == "assistant" and entry.get("trace"):
+                with st.expander(f"Thinking & tool calls ({len(entry['trace'])})"):
+                    render_trace(entry["trace"])
             st.markdown(entry["content"])
             for chart in entry.get("charts", []):
                 try:
@@ -76,11 +66,16 @@ def _handle_question(question: str) -> None:
     with st.chat_message("assistant"):
         status = st.status("Routing to the analytics team…", state="running")
         answer = None
-        sql_used: list[str] = []
+        trace: list[dict] = []
         charts: list[str] = []
+        thread_config = {
+            "configurable": {
+                "thread_id": st.session_state["thread_id"],
+                "on_event": lambda event: status.write(event["text"]),
+            }
+        }
         try:
             graph = get_graph()
-            thread_config = {"configurable": {"thread_id": st.session_state["thread_id"]}}
             hop = {"supervisor": "Supervising…"}
             for chunk in graph.stream(
                 {"messages": [("user", question)]},
@@ -99,21 +94,25 @@ def _handle_question(question: str) -> None:
             state = graph.get_state(thread_config).values
             final_msg = state["messages"][-1]
             answer = getattr(final_msg, "content", None) or "(no answer)"
-            sql_used = _sql_used(state["messages"])
+            trace = state.get("trace") or []
             charts = [p for p in (state.get("turn_artifacts") or [])]
             status.update(label="Done", state="complete", expanded=False)
         except Exception as e:  # noqa: BLE001 — surface a friendly bubble
             status.update(label="Something went wrong", state="error")
             logger.exception("graph invocation failed")
+            try:
+                state = graph.get_state(thread_config).values
+                trace = state.get("trace") or []
+            except Exception:  # noqa: BLE001 — trace is best-effort
+                pass
             answer = (
                 f"**The team hit an error.** Try rephrasing the question.\n\n"
                 f"`{type(e).__name__}: {str(e)[:300]}`"
             )
 
-        if sql_used:
-            with st.expander("SQL used"):
-                for q in sql_used:
-                    st.code(q, language="sql")
+        if trace:
+            with st.expander(f"Thinking & tool calls ({len(trace)})"):
+                render_trace(trace)
         st.markdown(answer)
         for chart in charts:
             try:
@@ -122,7 +121,7 @@ def _handle_question(question: str) -> None:
                 st.caption(f"[chart file missing: {chart}]")
 
     st.session_state["history"].append(
-        {"role": "assistant", "content": answer, "charts": charts, "sql": sql_used}
+        {"role": "assistant", "content": answer, "charts": charts, "trace": trace}
     )
 
 
@@ -134,17 +133,19 @@ def main() -> None:
     st.title("🛒 Olist Analytics Team")
     st.caption("Multi-agent text-to-SQL over the Olist e-commerce dataset (DuckDB, read-only)")
 
-    if not config.NUMES_API_KEY:
+    if not _has_backend():
         st.error(
-            "**Missing NUMES_API_KEY.** Copy `.env.example` to `.env` and paste your key "
-            "from https://numes.ai/dashboard/keys, then restart the app.",
+            "**Missing LLM credentials.** Copy `.env.example` to `.env` and set "
+            "`LLM_API_KEY` (or `NUMES_API_KEY`) for Numes, and/or "
+            "`CF_ACCOUNT_ID` + `CF_API_TOKEN` for the Workers AI fallback.",
             icon="🔑",
         )
         st.stop()
 
     with st.sidebar:
         st.subheader("Session")
-        st.caption(f"Model: `{config.LLM_MODEL}`")
+        st.caption(f"Primary: `{config.LLM_MODEL}` (Numes)")
+        st.caption(f"Fallback: `{config.WORKERS_AI_MODEL}` (Workers AI)")
         st.caption(f"Thread: `{st.session_state['thread_id']}`")
         if st.button("New conversation", use_container_width=True):
             _new_thread()

@@ -6,9 +6,10 @@ import logging
 from typing import Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableLambda
 from pydantic import BaseModel, Field
 
-from multi_agent_ecommerce.agents.analyst import make_llm
+from multi_agent_ecommerce.agents.llm import PRIMARY, make_llm
 from multi_agent_ecommerce.agents.prompts import SUPERVISOR_PROMPT
 
 logger = logging.getLogger(__name__)
@@ -27,10 +28,20 @@ class Route(BaseModel):
     )
 
 
-def make_supervisor_llm():
-    # Native JSON-schema structured output (strict): schema compliance is
-    # enforced provider-side, so the route can't come back malformed.
-    return make_llm().with_structured_output(Route, method="json_schema", strict=True)
+def make_supervisor_llm(backend: str = PRIMARY):
+    """Route parser for a backend; returns (Route, reasoning text)."""
+    # A forced tool call is portable across Numes and Workers AI; Pydantic
+    # validates the args, so a malformed route still fails loudly.
+    forced = make_llm(backend).bind_tools([Route], tool_choice="Route")
+
+    def invoke(messages, config=None):
+        message = forced.invoke(messages, config=config)
+        if not message.tool_calls:
+            raise ValueError("supervisor did not call the Route tool")
+        reasoning = message.additional_kwargs.get("reasoning", "")
+        return Route.model_validate(message.tool_calls[0]["args"]), reasoning
+
+    return RunnableLambda(invoke)
 
 
 SUPERVISOR_SYSTEM = SUPERVISOR_PROMPT
@@ -45,14 +56,18 @@ ROUTE_REQUEST = (
 )
 
 
-def decide_route(conversation: list, config=None) -> Route:
-    """Route the current turn: returns the structured decision."""
-    llm = make_supervisor_llm()
-    decision = llm.invoke(
+def decide_route(
+    conversation: list, config=None, backend: str = PRIMARY
+) -> tuple[Route, str]:
+    """Route the current turn: returns the structured decision and its reasoning."""
+    llm = make_supervisor_llm(backend)
+    decision, reasoning = llm.invoke(
         [SystemMessage(content=SUPERVISOR_SYSTEM)]
         + list(conversation)
         + [HumanMessage(content=ROUTE_REQUEST)],
         config=config,
     )
-    logger.info("supervisor -> %s | %s", decision.destination, decision.instruction[:100])
-    return decision
+    logger.info(
+        "supervisor -> %s | %s", decision.destination, decision.instruction[:100]
+    )
+    return decision, reasoning

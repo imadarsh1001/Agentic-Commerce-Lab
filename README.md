@@ -5,7 +5,9 @@ A production-style multi-agent analytics system over the
 (~100k orders, 2016-09 → 2018-10): a LangGraph supervisor team answers business
 questions via **text-to-SQL over a local DuckDB warehouse**, producing computed
 tables and charts in a Streamlit chat UI. LLM: DeepSeek 4.1 via Numes
-(`deepseek/deepseek-v4.1-flash` by default, OpenAI-compatible API).
+(`deepseek/deepseek-v4.1-flash:free`), with **Cloudflare Workers AI**
+(`@cf/openai/gpt-oss-120b`) as the automatic fallback when Numes is out of free
+capacity.
 
 ```
                           ┌──────────────┐
@@ -37,15 +39,20 @@ tables and charts in a Streamlit chat UI. LLM: DeepSeek 4.1 via Numes
   DuckDB errors returned verbatim so the agent self-corrects.
 - **Charts by spec, not code** — `create_chart(result_id, type, x, y)` renders cached
   results declaratively; no arbitrary-code execution anywhere.
-- **Team graph** — supervisor routes with native JSON-schema structured output
-  (`strict`) and always closes its prompt with an explicit
+- **Team graph** — supervisor routes with a typed `Route` decision (forced tool
+  call + Pydantic validation on both providers) and always closes its
+  prompt with an explicit
   decision request, so a specialist's answer is never continued as the route; a
   **deterministic** `iterations ≥ MAX_HOPS → reporter` edge guarantees the user
   always gets an answer;
   message-window trimming keeps long chats inside the model context; `SqliteSaver`
   (`check_same_thread=False`) persists each conversation by `thread_id`.
-- **Reliability** — model `max_retries` (429/5xx backoff), structured logging of every
-  hop and tool call, friendly error bubbles in the UI.
+- **Reliability** — Numes first with exponential retries (429/5xx/network,
+  bounded by a wall-clock budget), then Cloudflare Workers AI; auth/credit errors
+  fall over immediately and a cooldown keeps dead Numes from stalling every hop.
+  Every answer carries a collapsed **“Thinking & tool calls”** trace (routes,
+  reasoning, SQL/chart calls, results, retry/fallback events); structured logging
+  records every hop, and the UI shows friendly error bubbles.
 
 ## Setup
 
@@ -53,7 +60,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Python ≥ 3.10 (managed by uv).
 
 ```bash
 uv sync                          # create .venv, install everything
-cp .env.example .env             # then paste your key from https://numes.ai/dashboard/keys
+cp .env.example .env             # set the Numes key (primary) and Cloudflare token (fallback)
 ```
 
 The dataset must exist at `data/raw/` (gitignored — download the Kaggle files there,
@@ -78,11 +85,12 @@ Pass rate is printed at the end — iterate `agents/prompts.py` if it drops belo
 ```
 src/multi_agent_ecommerce/
   data/       warehouse.py (sandboxed connect, ensure_db), loader.py
-  agents/     supervisor.py, analyst.py, viz.py, reporter.py, prompts.py, windowing.py
+  agents/     llm.py (backends, retries/fallback), supervisor.py, analyst.py,
+              viz.py, reporter.py, prompts.py, windowing.py
   tools/      sql_exec.py, charts.py
-  graph.py    StateGraph assembly (budget edge, trimming, checkpointing)
+  graph.py    StateGraph assembly (budget edge, trimming, trace, checkpointing)
   evaluation/ ground_truth.py, runner.py, questions.yaml
-  ui/         app.py (Streamlit), cli.py (REPL)
+  ui/         app.py (Streamlit), trace.py, cli.py (REPL)
 tests/        deterministic tests: warehouse, sandbox, charts, graph logic, eval scoring
 scripts/      load_data.py, eval_questions.py
 notebooks/    thin exploration notebooks (import the package, no logic)

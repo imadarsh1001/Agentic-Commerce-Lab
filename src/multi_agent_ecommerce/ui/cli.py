@@ -30,11 +30,11 @@ def _print_trace(messages) -> None:
 
 def main() -> int:
     setup_logging()
-    if not config.NUMES_API_KEY:
+    if not (config.LLM_API_KEY or (config.CF_ACCOUNT_ID and config.CF_API_TOKEN)):
         print(
-            "No NUMES_API_KEY found.\n"
-            "Copy .env.example to .env and paste your key from "
-            "https://numes.ai/dashboard/keys"
+            "No LLM credentials found.\n"
+            "Copy .env.example to .env and set LLM_API_KEY (or NUMES_API_KEY), "
+            "and/or CF_ACCOUNT_ID + CF_API_TOKEN for the Workers AI fallback."
         )
         return 1
 

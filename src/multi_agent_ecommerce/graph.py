@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from typing import Annotated, Any
 
-from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
@@ -15,6 +15,7 @@ from typing_extensions import TypedDict
 
 from multi_agent_ecommerce import config
 from multi_agent_ecommerce.agents.analyst import make_analyst
+from multi_agent_ecommerce.agents.llm import run_with_fallback
 from multi_agent_ecommerce.agents.reporter import write_report
 from multi_agent_ecommerce.agents.supervisor import decide_route
 from multi_agent_ecommerce.agents.viz import make_viz
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 TURN_RESET = "__reset__"
 
 
-def _extend_or_reset(current: list[str] | None, update: Any) -> list[str]:
+def _extend_or_reset(current: list[Any] | None, update: Any) -> list[Any]:
     if update == TURN_RESET:
         return []
     return list(current or []) + list(update or [])
@@ -38,16 +39,73 @@ class TeamState(TypedDict):
     handoff: str
     artifacts: Annotated[list[str], lambda cur, upd: list(cur or []) + list(upd or [])]
     turn_artifacts: Annotated[list[str], _extend_or_reset]
+    trace: Annotated[list[dict], _extend_or_reset]
 
 
 def begin_turn(state: TeamState) -> dict:
     """Reset per-turn bookkeeping (one graph.invoke == one user turn)."""
-    return {"iterations": 0, "next": "", "handoff": "", "turn_artifacts": TURN_RESET}
+    return {
+        "iterations": 0,
+        "next": "",
+        "handoff": "",
+        "turn_artifacts": TURN_RESET,
+        "trace": TURN_RESET,
+    }
+
+
+def _on_event(config):
+    return (config or {}).get("configurable", {}).get("on_event")
+
+
+def _message_trace(messages: list[AnyMessage]) -> list[dict]:
+    """Reasoning, tool calls and result previews from a node's new messages."""
+    items = []
+    for msg in messages:
+        if isinstance(msg, AIMessage):
+            reasoning = (msg.additional_kwargs or {}).get("reasoning")
+            if reasoning:
+                items.append({"kind": "reasoning", "text": str(reasoning)})
+            for call in msg.tool_calls or []:
+                items.append(
+                    {
+                        "kind": "tool_call",
+                        "name": call.get("name", ""),
+                        "args": call.get("args") or {},
+                    }
+                )
+        elif isinstance(msg, ToolMessage):
+            items.append(
+                {
+                    "kind": "tool_result",
+                    "name": msg.name or "",
+                    "text": str(msg.content)[:600],
+                }
+            )
+    return items
 
 
 def supervisor_node(state: TeamState, config=None) -> dict:
-    decision = decide_route(window_messages(state["messages"]), config=config)
-    return {"next": decision.destination, "handoff": decision.instruction}
+    result, events = run_with_fallback(
+        lambda backend: decide_route(
+            window_messages(state["messages"]), config=config, backend=backend
+        ),
+        on_event=_on_event(config),
+    )
+    decision, reasoning = result
+    trace = list(events)
+    if reasoning:
+        trace.append({"kind": "reasoning", "text": str(reasoning)})
+    trace.append(
+        {
+            "kind": "route",
+            "text": f"{decision.destination}: {decision.instruction}",
+        }
+    )
+    return {
+        "next": decision.destination,
+        "handoff": decision.instruction,
+        "trace": trace,
+    }
 
 
 def route_after_supervisor(state: TeamState) -> str:
@@ -83,23 +141,39 @@ def _run_specialist(agent, state: TeamState, config=None) -> dict:
 
 def analyst_node(state: TeamState, config=None) -> dict:
     logger.info("-> analyst")
-    return _run_specialist(make_analyst(), state, config=config)
+    result, events = run_with_fallback(
+        lambda backend: _run_specialist(make_analyst(backend), state, config=config),
+        on_event=_on_event(config),
+    )
+    return {**result, "trace": events + _message_trace(result["messages"])}
 
 
 def viz_node(state: TeamState, config=None) -> dict:
     logger.info("-> viz")
-    return _run_specialist(make_viz(), state, config=config)
+    result, events = run_with_fallback(
+        lambda backend: _run_specialist(make_viz(backend), state, config=config),
+        on_event=_on_event(config),
+    )
+    return {**result, "trace": events + _message_trace(result["messages"])}
 
 
 def reporter_node(state: TeamState, config=None) -> dict:
     logger.info("-> reporter")
-    answer = write_report(
-        state["messages"],
-        handoff=state.get("handoff") or "",
-        turn_artifacts=state.get("turn_artifacts") or [],
-        config=config,
+    answer, events = run_with_fallback(
+        lambda backend: write_report(
+            state["messages"],
+            handoff=state.get("handoff") or "",
+            turn_artifacts=state.get("turn_artifacts") or [],
+            config=config,
+            backend=backend,
+        ),
+        on_event=_on_event(config),
     )
-    return {"messages": [answer], "turn_artifacts": []}
+    return {
+        "messages": [answer],
+        "turn_artifacts": [],
+        "trace": events + _message_trace([answer]),
+    }
 
 
 def build_graph(checkpointer=None):
