@@ -149,13 +149,10 @@ RESULT_STORE = ResultStore(config.RESULT_CACHE_SIZE)
 
 def preview(df: Any) -> str:
     """Markdown preview of a result frame (head rows + shape)."""
-    head = df.head(config.SQL_PREVIEW_ROWS).to_markdown(index=False)
+    # .10g keeps revenue-scale values exact without tabulate's `6.92154e+06`
+    # scientific notation, which the reporter would otherwise copy verbatim.
+    head = df.head(config.SQL_PREVIEW_ROWS).to_markdown(index=False, floatfmt=".10g")
     return f"[{len(df)} rows x {len(df.columns)} cols]\n\n{head}"
-
-
-from langchain_core.messages import ToolMessage  # noqa: E402
-from langchain_core.runnables import RunnableConfig  # noqa: E402
-from langchain_core.tools import tool  # noqa: E402
 
 
 @tool

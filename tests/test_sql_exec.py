@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from multi_agent_ecommerce import config
 from multi_agent_ecommerce.data import warehouse
 from multi_agent_ecommerce.tools.sql_exec import (
     RESULT_STORE,
@@ -21,6 +22,13 @@ def db_path(tmp_path_factory):
     path = tmp_path_factory.mktemp("wh") / "olist.duckdb"
     build_warehouse(path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def _use_temp_db(db_path, monkeypatch):
+    # run_query resolves config.DB_PATH through warehouse.cursor(); without this
+    # patch the tests silently hit the developer's real warehouse.
+    monkeypatch.setattr(config, "DB_PATH", db_path)
 
 
 # --- allowlist -------------------------------------------------------
@@ -119,3 +127,10 @@ def test_preview_is_markdown_with_shape(db_path):
     text = preview(df)
     assert text.startswith("[3 rows x 1 cols]")
     assert "|" in text
+
+
+def test_preview_keeps_large_floats_out_of_scientific_notation():
+    import pandas as pd
+
+    text = preview(pd.DataFrame({"revenue": [6921535.24]}))
+    assert "6921535.24" in text
