@@ -13,8 +13,9 @@ Prefer the gold views — they are pre-joined and cleaned.
 ### orders_enriched  (1 row per order, 99,441 rows)
 order_id, customer_unique_id, customer_zip_prefix, customer_city, customer_state,
 order_status, purchase_ts, approved_ts, delivered_ts, estimated_ts,
-delivery_days (delivered - purchase, days), delivery_delay_days (delivered - estimated;
-positive = late), is_late (bool), review_score (latest review per order),
+delivery_days (delivered - purchase, days), delivery_delay_days (delivered - estimated,
+calendar days; positive = late), is_late (= delivery_delay_days > 0),
+review_score (latest review per order),
 payment_total, payment_count, max_installments, payment_main_type, has_voucher
 
 ### order_items_enriched  (1 row per order line item, 112,650 rows)
@@ -58,9 +59,12 @@ are already in orders_enriched; sellers/products are already in order_items_enri
 BUSINESS_RULES = """\
 ## Business rules and known data pitfalls
 
-1. **Revenue** = SUM(total_value) = price + freight_value, unless the user says
-   otherwise. Only include order_status = 'delivered' orders when asked about
-   revenue/sales; say explicitly if you include or exclude cancellations.
+1. **Revenue** = SUM(order_items_enriched.total_value) = price + freight_value,
+   unless the user says otherwise. NEVER use payments.payment_value as revenue
+   (payments answer payment-method/installment questions only). Only include
+   order_status = 'delivered' orders when asked about revenue/sales; say
+   explicitly if you include or exclude cancellations. Attribute revenue to the
+   sales date (`purchase_ts`), not the delivery date, unless asked otherwise.
 2. **Customers**: `customer_id` is unique PER ORDER; `customer_unique_id`
    identifies a person. Repeat customers / unique-customer counts MUST use
    `customer_unique_id` (customer_id would always be 1 row per order).
@@ -70,9 +74,12 @@ BUSINESS_RULES = """\
    review_ids). `orders_enriched.review_score` is already deduplicated to the
    latest review per order — use it for score analytics. For comment TEXT
    searches use `reviews_translated` (English).
-5. **Delivery delay**: `delivery_delay_days` = delivered - estimated; positive
-   means LATE. Only computed for delivered orders. Known anomaly: 8 delivered
-   orders have no delivery timestamp (NULL there).
+5. **Delivery delay**: `delivery_delay_days` = delivered - estimated in calendar
+   days; positive means LATE, and `is_late` is exactly `delivery_delay_days > 0`.
+   Estimates are whole days, so an order delivered on the estimated day is on
+   time. Computed whenever both timestamps exist (filter to delivered orders
+   for delivery KPIs). Known anomaly: 8 delivered orders have no delivery
+   timestamp (NULL there).
 6. **Categories**: 2 Portuguese categories lack an English translation
    (`portateis_cozinha_e_preparadores_de_alimentos`, `pc_gamer` — 24 items):
    their `product_category_en` is NULL. Use `COALESCE(product_category_en,
@@ -123,13 +130,18 @@ Produce ONE clear chart for the coordinator's request:
 Report the saved chart path and one sentence on what the chart shows.
 """
 
-SUPERVISOR_PROMPT = """\
+SUPERVISOR_PROMPT = f"""\
 You are the supervisor of a two-specialist data-analytics team over the Olist
 Brazilian e-commerce dataset (DuckDB, read-only; see analyst for schema).
 
 Your team:
 - "analyst": computes numbers via SQL (tables, aggregates, comparisons).
 - "viz": produces a chart (bar/line/pie) from a SQL result.
+
+You own the business definitions below — pass the relevant rule into every
+specialist instruction so the team cannot drift onto a wrong column.
+
+{BUSINESS_RULES}
 
 For each user turn decide the minimal plan and delegate ONE step at a time.
 Rules:

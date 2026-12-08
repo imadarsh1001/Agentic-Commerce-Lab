@@ -51,6 +51,18 @@ def test_orders_enriched_business_columns(con):
     assert delayed == delivered - 8
 
 
+def test_is_late_matches_calendar_delay(con):
+    # Both "late" indicators must encode the same calendar-day rule.
+    mismatches = con.execute(
+        """
+        SELECT COUNT(*) FROM orders_enriched
+        WHERE order_status = 'delivered'
+          AND is_late IS DISTINCT FROM (delivery_delay_days > 0)
+        """
+    ).fetchall()[0][0]
+    assert mismatches == 0
+
+
 def test_order_items_enriched_joins_categories(con):
     n_items = con.execute("SELECT COUNT(*) FROM order_items").fetchall()[0][0]
     n_view = con.execute("SELECT COUNT(*) FROM order_items_enriched").fetchall()[0][0]

@@ -158,7 +158,8 @@ GOLD_VIEWS = {
                 CAST(o.order_estimated_delivery_date AS DATE),
                 CAST(o.order_delivered_customer_date AS DATE)
             )                                               AS delivery_delay_days,
-            o.order_delivered_customer_date > o.order_estimated_delivery_date AS is_late,
+            CAST(o.order_delivered_customer_date AS DATE)
+                > CAST(o.order_estimated_delivery_date AS DATE) AS is_late,
             rev.review_score,
             pay.payment_total,
             pay.payment_count,

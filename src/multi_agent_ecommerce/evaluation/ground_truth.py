@@ -56,7 +56,12 @@ def late_delivered_orders() -> dict:
     frames = _frames()
     orders = frames["orders"]
     delivered = orders[orders["order_status"] == "delivered"].copy()
-    late = delivered["order_delivered_customer_date"] > delivered["order_estimated_delivery_date"]
+    # Estimates are whole days; compare dates, not timestamps, so a delivery
+    # on the promised calendar day is on time.
+    late = (
+        delivered["order_delivered_customer_date"].dt.normalize()
+        > delivered["order_estimated_delivery_date"].dt.normalize()
+    )
     return {"numbers": [int(late.sum())], "texts": []}
 
 
@@ -89,7 +94,8 @@ def average_delivery_delay_days() -> dict:
     orders = frames["orders"]
     delivered = orders[orders["order_status"] == "delivered"].copy()
     delay = (
-        delivered["order_delivered_customer_date"] - delivered["order_estimated_delivery_date"]
+        delivered["order_delivered_customer_date"].dt.normalize()
+        - delivered["order_estimated_delivery_date"].dt.normalize()
     ).dt.days
     return {"numbers": [round(float(delay.mean()), 2)], "texts": []}
 
