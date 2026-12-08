@@ -134,17 +134,17 @@ def main() -> None:
     st.title("🛒 Olist Analytics Team")
     st.caption("Multi-agent text-to-SQL over the Olist e-commerce dataset (DuckDB, read-only)")
 
-    if not config.GROQ_API_KEY:
+    if not config.NUMES_API_KEY:
         st.error(
-            "**Missing GROQ_API_KEY.** Copy `.env.example` to `.env` and paste your key "
-            "from https://console.groq.com/keys, then restart the app.",
+            "**Missing NUMES_API_KEY.** Copy `.env.example` to `.env` and paste your key "
+            "from https://numes.ai/dashboard/keys, then restart the app.",
             icon="🔑",
         )
         st.stop()
 
     with st.sidebar:
         st.subheader("Session")
-        st.caption(f"Model: `{config.GROQ_MODEL}`")
+        st.caption(f"Model: `{config.LLM_MODEL}`")
         st.caption(f"Thread: `{st.session_state['thread_id']}`")
         if st.button("New conversation", use_container_width=True):
             _new_thread()

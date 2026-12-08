@@ -4,8 +4,8 @@ A production-style multi-agent analytics system over the
 [Olist Brazilian E-commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
 (~100k orders, 2016-09 → 2018-10): a LangGraph supervisor team answers business
 questions via **text-to-SQL over a local DuckDB warehouse**, producing computed
-tables and charts in a Streamlit chat UI. LLM: Groq (`llama-3.3-70b-versatile`
-by default).
+tables and charts in a Streamlit chat UI. LLM: DeepSeek 4.1 via Numes
+(`deepseek/deepseek-v4.1-flash` by default, OpenAI-compatible API).
 
 ```
                           ┌──────────────┐
@@ -37,11 +37,14 @@ by default).
   DuckDB errors returned verbatim so the agent self-corrects.
 - **Charts by spec, not code** — `create_chart(result_id, type, x, y)` renders cached
   results declaratively; no arbitrary-code execution anywhere.
-- **Team graph** — supervisor routes with structured output; a **deterministic**
-  `iterations ≥ MAX_HOPS → reporter` edge guarantees the user always gets an answer;
-  message-window trimming keeps long chats inside Groq context; `SqliteSaver`
+- **Team graph** — supervisor routes with native JSON-schema structured output
+  (`strict`) and always closes its prompt with an explicit
+  decision request, so a specialist's answer is never continued as the route; a
+  **deterministic** `iterations ≥ MAX_HOPS → reporter` edge guarantees the user
+  always gets an answer;
+  message-window trimming keeps long chats inside the model context; `SqliteSaver`
   (`check_same_thread=False`) persists each conversation by `thread_id`.
-- **Reliability** — model `max_retries` (Groq 429 backoff), structured logging of every
+- **Reliability** — model `max_retries` (429/5xx backoff), structured logging of every
   hop and tool call, friendly error bubbles in the UI.
 
 ## Setup
@@ -50,10 +53,11 @@ Requires [uv](https://docs.astral.sh/uv/) and Python ≥ 3.10 (managed by uv).
 
 ```bash
 uv sync                          # create .venv, install everything
-cp .env.example .env             # then paste your key from https://console.groq.com/keys
+cp .env.example .env             # then paste your key from https://numes.ai/dashboard/keys
 ```
 
-The dataset must exist at `data/raw/` (gitignored — download the Kaggle files there;
+The dataset must exist at `data/raw/` (gitignored — download the Kaggle files there,
+including the community translation `olist_order_reviews_dataset_translated.csv`;
 `uv run python scripts/load_data.py` builds the warehouse and prints integrity counts).
 
 ## Usage
@@ -67,8 +71,7 @@ uv run pytest                                              # deterministic tests
 
 The eval suite scores 10 business questions against pandas **ground-truth oracles**
 computed independently of the warehouse; numbers match within 1% tolerance.
-Typical result on Groq's free tier: pass-rate printed at the end —
-iterate `agents/prompts.py` if it drops below 80%.
+Pass rate is printed at the end — iterate `agents/prompts.py` if it drops below 80%.
 
 ## Project layout
 

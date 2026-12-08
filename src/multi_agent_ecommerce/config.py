@@ -14,10 +14,12 @@ CHARTS_DIR = PROJECT_ROOT / "outputs" / "charts"
 
 load_dotenv(PROJECT_ROOT / ".env")
 
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+NUMES_API_KEY = os.getenv("NUMES_API_KEY", "")
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.numes.ai/api/v1")
+LLM_MODEL = os.getenv("LLM_MODEL", "deepseek/deepseek-v4.1-flash")
 
 # Agent tuning
+LLM_TIMEOUT_S = 90  # a hung model request must not stall a turn for minutes
 SQL_TIMEOUT_S = 20
 SQL_PREVIEW_ROWS = 25
 SQL_MEMORY_LIMIT = "1GB"
