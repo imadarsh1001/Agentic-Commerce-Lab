@@ -124,16 +124,30 @@ def test_make_llm_selects_backend(monkeypatch):
     monkeypatch.setattr(config, "LLM_MODEL", "deepseek/test:free")
     monkeypatch.setattr(config, "CF_API_TOKEN", "cf-key")
     monkeypatch.setattr(config, "CF_ACCOUNT_ID", "acct")
+    monkeypatch.setattr(config, "CF_GATEWAY_ID", "")  # exercise the direct-Numes path
     monkeypatch.setattr(config, "WORKERS_AI_BASE_URL", "https://workers.test/v1")
-    monkeypatch.setattr(config, "WORKERS_AI_MODEL", "@cf/openai/gpt-oss-120b")
+    monkeypatch.setattr(config, "WORKERS_AI_MODEL", "@cf/google/gemma-4-26b-a4b-it")
 
     primary = llm.make_llm(llm.PRIMARY)
     assert primary.model_name == "deepseek/test:free"
     assert primary.openai_api_base == "https://numes.test/v1"
 
     fallback = llm.make_llm(llm.FALLBACK)
-    assert fallback.model_name == "@cf/openai/gpt-oss-120b"
+    assert fallback.model_name == "@cf/google/gemma-4-26b-a4b-it"
     assert fallback.openai_api_base == "https://workers.test/v1"
+
+
+def test_make_llm_uses_gateway(monkeypatch):
+    monkeypatch.setattr(config, "CF_ACCOUNT_ID", "acct")
+    monkeypatch.setattr(config, "CF_GATEWAY_ID", "gw")
+    monkeypatch.setattr(config, "CF_AIG_TOKEN", "cf-token")
+    monkeypatch.setattr(config, "CF_GATEWAY_BASE_URL", "https://gateway.test/compat")
+    monkeypatch.setattr(config, "CF_GATEWAY_MODEL", "custom-nume/deepseek/test:free")
+
+    primary = llm.make_llm(llm.PRIMARY)
+    assert primary.model_name == "custom-nume/deepseek/test:free"
+    assert primary.openai_api_base == "https://gateway.test/compat"
+    assert primary.default_headers["cf-aig-authorization"] == "Bearer cf-token"
 
 
 def test_reasoning_is_preserved():
@@ -157,6 +171,29 @@ def test_reasoning_is_preserved():
         }
     )
     assert result.generations[0].message.additional_kwargs["reasoning"] == "because"
+
+
+def test_reasoning_content_is_preserved():
+    model = llm._ReasoningChatOpenAI(api_key="test", model="m")
+    result = model._create_chat_result(
+        {
+            "id": "test",
+            "model": "m",
+            "created": 0,
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "reasoning_content": "thinking",
+                    },
+                }
+            ],
+        }
+    )
+    assert result.generations[0].message.additional_kwargs["reasoning"] == "thinking"
 
 
 def test_payload_normalizes_null_and_block_content():

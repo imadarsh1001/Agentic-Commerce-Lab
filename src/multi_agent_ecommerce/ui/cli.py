@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from multi_agent_ecommerce import config
+from multi_agent_ecommerce.agents.llm import FALLBACK, PRIMARY, backend_ready
 from multi_agent_ecommerce.data import warehouse
 from multi_agent_ecommerce.graph import get_graph
 from multi_agent_ecommerce.logging_setup import setup_logging
@@ -30,11 +30,12 @@ def _print_trace(messages) -> None:
 
 def main() -> int:
     setup_logging()
-    if not (config.LLM_API_KEY or (config.CF_ACCOUNT_ID and config.CF_API_TOKEN)):
+    if not (backend_ready(PRIMARY) or backend_ready(FALLBACK)):
         print(
             "No LLM credentials found.\n"
-            "Copy .env.example to .env and set LLM_API_KEY (or NUMES_API_KEY), "
-            "and/or CF_ACCOUNT_ID + CF_API_TOKEN for the Workers AI fallback."
+            "Copy .env.example to .env and set CF_GATEWAY_ID + CF_AIG_TOKEN (or "
+            "LLM_API_KEY / NUMES_API_KEY), and/or CF_ACCOUNT_ID + CF_API_TOKEN "
+            "for the Workers AI fallback."
         )
         return 1
 

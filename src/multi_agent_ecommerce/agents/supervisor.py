@@ -50,9 +50,10 @@ SUPERVISOR_SYSTEM = SUPERVISOR_PROMPT
 # assistant message, so the model continues that answer instead of routing.
 # Always close with an explicit decision request from the user side.
 ROUTE_REQUEST = (
-    "Decide the next step for this user turn. Route to analyst or viz if more "
-    "evidence is needed, or to reporter once the results above are sufficient. "
-    "Never answer the data question yourself. Respond only with the Route JSON."
+    "Decide the next step for this user turn. Call the Route tool now with the "
+    "destination and instruction. Route to analyst or viz if more evidence is "
+    "needed, or to reporter once the results above are sufficient. Never answer "
+    "the data question yourself. Do not respond with JSON text."
 )
 
 

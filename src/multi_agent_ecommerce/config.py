@@ -19,10 +19,23 @@ LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.numes.ai/api/v1")
 LLM_MODEL = os.getenv("LLM_MODEL", "deepseek/deepseek-v4.1-flash:free")
 LLM_REASONING_EFFORT = os.getenv("LLM_REASONING_EFFORT") or None
 
-# Fallback: Cloudflare Workers AI (OpenAI-compatible endpoint)
+# Cloudflare account: shared by the AI Gateway (primary) and Workers AI (fallback).
 CF_ACCOUNT_ID = os.getenv("CF_ACCOUNT_ID", "")
-CF_API_TOKEN = os.getenv("CF_API_TOKEN") or os.getenv("CF_AIG_TOKEN", "")
-WORKERS_AI_MODEL = os.getenv("WORKERS_AI_MODEL", "@cf/openai/gpt-oss-120b")
+CF_AIG_TOKEN = os.getenv("CF_AIG_TOKEN", "")
+CF_API_TOKEN = os.getenv("CF_API_TOKEN") or CF_AIG_TOKEN
+
+# Primary route: Numes through Cloudflare AI Gateway (BYOK). When these are set
+# the app calls the gateway; otherwise it calls Numes directly.
+CF_GATEWAY_ID = os.getenv("CF_GATEWAY_ID", "")
+CF_GATEWAY_MODEL = os.getenv(
+    "CF_GATEWAY_MODEL", "custom-nume/deepseek/deepseek-v4.1-flash:free"
+)
+CF_GATEWAY_BASE_URL = os.getenv("CF_GATEWAY_BASE_URL") or (
+    f"https://gateway.ai.cloudflare.com/v1/{CF_ACCOUNT_ID}/{CF_GATEWAY_ID}/compat"
+)
+
+# Fallback: Workers AI (free daily neuron allocation, OpenAI-compatible).
+WORKERS_AI_MODEL = os.getenv("WORKERS_AI_MODEL", "@cf/google/gemma-4-26b-a4b-it")
 WORKERS_AI_BASE_URL = os.getenv("WORKERS_AI_BASE_URL") or (
     f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1"
 )

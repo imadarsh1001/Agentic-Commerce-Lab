@@ -1,4 +1,4 @@
-"""LLM backends: Numes primary, Cloudflare Workers AI fallback.
+"""LLM backends: Numes (direct or via Cloudflare AI Gateway), Workers AI fallback.
 
 Retry semantics live here so every graph node pays the Numes retry budget at
 most once per cooldown; a process-wide timestamp skips dead Numes calls.
@@ -45,13 +45,14 @@ def _normalize_payload(payload: dict) -> dict:
 
 
 class _ReasoningChatOpenAI(ChatOpenAI):
-    """ChatOpenAI that keeps the non-standard `reasoning` field for the UI."""
+    """ChatOpenAI that keeps the non-standard reasoning fields for the UI."""
 
     def _create_chat_result(self, response, generation_info=None):
         result = super()._create_chat_result(response, generation_info)
         data = response if isinstance(response, dict) else response.model_dump()
         message = ((data.get("choices") or [{}])[0].get("message") or {})
-        reasoning = message.get("reasoning")
+        # Gemma on Workers AI reports thinking as reasoning_content in tool loops.
+        reasoning = message.get("reasoning") or message.get("reasoning_content")
         if reasoning:
             for generation in result.generations:
                 generation.message.additional_kwargs["reasoning"] = reasoning
@@ -63,10 +64,22 @@ class _ReasoningChatOpenAI(ChatOpenAI):
         )
 
 
+def _gateway_ready() -> bool:
+    return bool(
+        config.CF_ACCOUNT_ID and config.CF_GATEWAY_ID and config.CF_AIG_TOKEN
+    )
+
+
 def backend_ready(backend: str) -> bool:
     if backend == PRIMARY:
-        return bool(config.LLM_API_KEY)
+        return _gateway_ready() or bool(config.LLM_API_KEY)
     return bool(config.CF_ACCOUNT_ID and config.CF_API_TOKEN)
+
+
+def primary_label() -> str:
+    if _gateway_ready():
+        return f"AI Gateway · {config.CF_GATEWAY_MODEL}"
+    return f"Numes · {config.LLM_MODEL}"
 
 
 def make_llm(backend: str = PRIMARY) -> ChatOpenAI:
@@ -81,6 +94,20 @@ def make_llm(backend: str = PRIMARY) -> ChatOpenAI:
             max_tokens=4096,  # reasoning tokens count toward the output budget
             max_retries=0,
         )
+    if _gateway_ready():
+        return _ReasoningChatOpenAI(
+            model=config.CF_GATEWAY_MODEL,
+            base_url=config.CF_GATEWAY_BASE_URL,
+            api_key=config.CF_AIG_TOKEN,
+            default_headers={"cf-aig-authorization": f"Bearer {config.CF_AIG_TOKEN}"},
+            timeout=config.LLM_TIMEOUT_S,
+            temperature=0,
+            max_retries=0,
+            reasoning_effort=config.LLM_REASONING_EFFORT,
+            # Numes routes to any matching endpoint; require the ones that really
+            # support the tools / structured output each call sends.
+            extra_body={"provider": {"require_parameters": True}},
+        )
     return _ReasoningChatOpenAI(
         model=config.LLM_MODEL,
         base_url=config.LLM_BASE_URL,
@@ -89,8 +116,6 @@ def make_llm(backend: str = PRIMARY) -> ChatOpenAI:
         temperature=0,
         max_retries=0,
         reasoning_effort=config.LLM_REASONING_EFFORT,
-        # Numes routes to any matching endpoint; require the ones that really
-        # support the tools / structured output each call sends.
         extra_body={"provider": {"require_parameters": True}},
     )
 
@@ -139,8 +164,9 @@ def run_with_fallback(
 
     if not backend_ready(PRIMARY) and not backend_ready(FALLBACK):
         raise RuntimeError(
-            "No LLM backend configured: set LLM_API_KEY (or NUMES_API_KEY) for "
-            "Numes, and/or CF_ACCOUNT_ID + CF_API_TOKEN for Workers AI."
+            "No LLM backend configured: set CF_GATEWAY_ID + CF_AIG_TOKEN for the "
+            "AI Gateway, or LLM_API_KEY (or NUMES_API_KEY) for direct Numes, "
+            "and/or CF_ACCOUNT_ID + CF_API_TOKEN for Workers AI."
         )
 
     if backend_ready(PRIMARY) and time.monotonic() >= _fallback_until:
@@ -149,7 +175,7 @@ def run_with_fallback(
             try:
                 result = run(PRIMARY)
                 _fallback_until = 0.0
-                _emit(events, on_event, "backend", f"Numes · {config.LLM_MODEL}")
+                _emit(events, on_event, "backend", primary_label())
                 return result, events
             except Exception as error:
                 if not _is_transient(error) and not _is_primary_unavailable(error):

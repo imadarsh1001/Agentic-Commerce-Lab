@@ -77,8 +77,8 @@ def create_chart(
     chart_type: str,
     x: str,
     y: str,
+    config: RunnableConfig,
     title: str = "",
-    config: RunnableConfig | None = None,
 ) -> str:
     """Render a chart from a cached run_sql result and save it as a PNG.
 
@@ -89,7 +89,7 @@ def create_chart(
         y: numeric column name to plot (must be fully numeric — aggregate in SQL).
         title: chart title; defaults to "<y> by <x>".
     """
-    thread_id = (config or {}).get("configurable", {}).get("thread_id", "_default")
+    thread_id = config.get("configurable", {}).get("thread_id", "_default")
     df = RESULT_STORE.get(thread_id, result_id)
     if df is None:
         known = "no results cached yet" 

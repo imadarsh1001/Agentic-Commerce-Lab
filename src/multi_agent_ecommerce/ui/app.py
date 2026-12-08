@@ -11,6 +11,12 @@ import uuid
 import streamlit as st
 
 from multi_agent_ecommerce import config
+from multi_agent_ecommerce.agents.llm import (
+    FALLBACK,
+    PRIMARY,
+    backend_ready,
+    primary_label,
+)
 from multi_agent_ecommerce.data import warehouse
 from multi_agent_ecommerce.graph import get_graph
 from multi_agent_ecommerce.logging_setup import setup_logging
@@ -39,9 +45,7 @@ def _init() -> None:
 
 
 def _has_backend() -> bool:
-    return bool(config.LLM_API_KEY) or bool(
-        config.CF_ACCOUNT_ID and config.CF_API_TOKEN
-    )
+    return backend_ready(PRIMARY) or backend_ready(FALLBACK)
 
 
 def _render_history() -> None:
@@ -144,7 +148,7 @@ def main() -> None:
 
     with st.sidebar:
         st.subheader("Session")
-        st.caption(f"Primary: `{config.LLM_MODEL}` (Numes)")
+        st.caption(f"Primary: `{primary_label()}`")
         st.caption(f"Fallback: `{config.WORKERS_AI_MODEL}` (Workers AI)")
         st.caption(f"Thread: `{st.session_state['thread_id']}`")
         if st.button("New conversation", use_container_width=True):

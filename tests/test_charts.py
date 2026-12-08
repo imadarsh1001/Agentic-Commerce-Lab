@@ -31,8 +31,8 @@ def _call(result_id, chart_type, x, y, title="t"):
         chart_type,
         x,
         y,
-        title,
         config={"configurable": {"thread_id": "test"}},
+        title=title,
     )
 
 

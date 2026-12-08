@@ -4,10 +4,10 @@ A production-style multi-agent analytics system over the
 [Olist Brazilian E-commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
 (~100k orders, 2016-09 → 2018-10): a LangGraph supervisor team answers business
 questions via **text-to-SQL over a local DuckDB warehouse**, producing computed
-tables and charts in a Streamlit chat UI. LLM: DeepSeek 4.1 via Numes
-(`deepseek/deepseek-v4.1-flash:free`), with **Cloudflare Workers AI**
-(`@cf/openai/gpt-oss-120b`) as the automatic fallback when Numes is out of free
-capacity.
+tables and charts in a Streamlit chat UI. LLM: DeepSeek 4.1 via Numes through
+**Cloudflare AI Gateway** (`custom-nume/deepseek/deepseek-v4.1-flash:free`), with
+**Cloudflare Workers AI** (`@cf/google/gemma-4-26b-a4b-it`) as the automatic
+fallback when Numes is out of free capacity.
 
 ```
                           ┌──────────────┐
@@ -47,9 +47,10 @@ capacity.
   always gets an answer;
   message-window trimming keeps long chats inside the model context; `SqliteSaver`
   (`check_same_thread=False`) persists each conversation by `thread_id`.
-- **Reliability** — Numes first with exponential retries (429/5xx/network,
-  bounded by a wall-clock budget), then Cloudflare Workers AI; auth/credit errors
-  fall over immediately and a cooldown keeps dead Numes from stalling every hop.
+- **Reliability** — Numes (via AI Gateway, or direct when the gateway is not
+  configured) first with exponential retries (429/5xx/network, bounded by a
+  wall-clock budget), then Cloudflare Workers AI; auth/credit errors fall over
+  immediately and a cooldown keeps dead Numes from stalling every hop.
   Every answer carries a collapsed **“Thinking & tool calls”** trace (routes,
   reasoning, SQL/chart calls, results, retry/fallback events); structured logging
   records every hop, and the UI shows friendly error bubbles.
@@ -60,7 +61,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Python ≥ 3.10 (managed by uv).
 
 ```bash
 uv sync                          # create .venv, install everything
-cp .env.example .env             # set the Numes key (primary) and Cloudflare token (fallback)
+cp .env.example .env             # set the Cloudflare gateway token (primary) and Workers AI token (fallback)
 ```
 
 The dataset must exist at `data/raw/` (gitignored — download the Kaggle files there,
