@@ -9,7 +9,7 @@ import logging
 import uuid
 
 import streamlit as st
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from multi_agent_ecommerce import config
 from multi_agent_ecommerce.data import warehouse
@@ -38,10 +38,14 @@ def _init() -> None:
         _new_thread()
 
 
-def _sql_used(new_messages) -> list[str]:
-    """Extract every run_sql query the team executed during this turn."""
+def _sql_used(messages) -> list[str]:
+    """Extract the run_sql queries the team executed since the last user turn."""
+    start = max(
+        (i for i, m in enumerate(messages) if isinstance(m, HumanMessage)),
+        default=-1,
+    )
     queries = []
-    for msg in new_messages:
+    for msg in messages[start + 1:]:
         if isinstance(msg, AIMessage):
             for call in msg.tool_calls or []:
                 if call.get("name") == "run_sql":
@@ -78,24 +82,24 @@ def _handle_question(question: str) -> None:
             graph = get_graph()
             thread_config = {"configurable": {"thread_id": st.session_state["thread_id"]}}
             hop = {"supervisor": "Supervising…"}
-            for node, _delta in graph.stream(
+            for chunk in graph.stream(
                 {"messages": [("user", question)]},
                 thread_config,
                 stream_mode="updates",
             ):
-                label = hop.get(node, {"analyst": "Analyst: running SQL queries…",
-                                       "viz": "Viz agent: rendering chart…",
-                                       "reporter": "Writing the report…",
-                                       "begin_turn": None}.get(node))
-                if label:
-                    status.update(label=label)
+                # stream_mode="updates" yields {node_name: update} dicts
+                for node in chunk:
+                    label = hop.get(node, {"analyst": "Analyst: running SQL queries…",
+                                           "viz": "Viz agent: rendering chart…",
+                                           "reporter": "Writing the report…",
+                                           "begin_turn": None}.get(node))
+                    if label:
+                        status.update(label=label)
 
             state = graph.get_state(thread_config).values
             final_msg = state["messages"][-1]
             answer = getattr(final_msg, "content", None) or "(no answer)"
-            sql_used = _sql_used(
-                [m for m in state["messages"] if isinstance(m, AIMessage)]
-            )
+            sql_used = _sql_used(state["messages"])
             charts = [p for p in (state.get("turn_artifacts") or [])]
             status.update(label="Done", state="complete", expanded=False)
         except Exception as e:  # noqa: BLE001 — surface a friendly bubble
@@ -147,13 +151,20 @@ def main() -> None:
             st.rerun()
 
         st.subheader("Sample questions")
-        for q in SAMPLE_QUESTIONS:
-            if st.button(q, key=f"sample_{abs(hash(q))}", use_container_width=True):
-                warehouse.ensure_db()  # lazy-build on first use
-                _handle_question(q)
+        for i, q in enumerate(SAMPLE_QUESTIONS):
+            if st.button(q, key=f"sample_{i}", use_container_width=True):
+                st.session_state["pending_question"] = q
+                st.rerun()
 
     _render_history()
 
-    if question := st.chat_input("Ask about the Olist dataset…"):
+    if question := st.session_state.pop("pending_question", None):
         warehouse.ensure_db()  # lazy-build on first use
         _handle_question(question)
+    elif question := st.chat_input("Ask about the Olist dataset…"):
+        warehouse.ensure_db()  # lazy-build on first use
+        _handle_question(question)
+
+
+if __name__ == "__main__":
+    main()
