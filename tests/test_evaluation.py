@@ -1,12 +1,15 @@
 """Evaluation harness tests (deterministic: oracles + scoring, no LLM)."""
 
 import pytest
+from langchain_core.messages import AIMessage
 
 from multi_agent_ecommerce.evaluation.ground_truth import ORACLES
 from multi_agent_ecommerce.evaluation.runner import (
     _number_matches,
+    evaluate_question,
     extract_numbers,
     load_questions,
+    normalize_text,
 )
 
 
@@ -44,6 +47,33 @@ def test_extract_numbers_handles_formatting():
     ]
     assert extract_numbers("no numbers here") == []
     assert extract_numbers("negative: -11.88") == [-11.88]
+    assert extract_numbers("6.92154e+06 and 4.5e-3") == [6921540.0, 0.0045]
+
+
+def test_scoring_normalizes_typographic_dashes():
+    assert normalize_text("2017\u201111\u201101") == "2017-11-01"
+    assert extract_numbers("\u221211.88") == [-11.88]
+
+
+def test_best_month_answer_passes_despite_typographic_dashes():
+    answer = (
+        "**Highest delivered-revenue month:** November\u202f2017, "
+        "with **1,153,364.2\u202fBRL** in revenue.\n\n"
+        "| Month (first day) | Delivered revenue (BRL) |\n"
+        "|---|---|\n| 2017\u201111\u201101 | 1,153,364.2 |"
+    )
+
+    class AnswerGraph:
+        def invoke(self, *args, **kwargs):
+            return {"messages": [AIMessage(content=answer)]}
+
+    entry = {
+        "id": "best_month_revenue",
+        "question": "Which month had the highest delivered revenue?",
+        "oracle": "best_month_revenue",
+    }
+    result = evaluate_question(entry, AnswerGraph())
+    assert result["pass"] is True
 
 
 def test_number_matching_tolerance():
@@ -52,3 +82,18 @@ def test_number_matching_tolerance():
     assert not _number_matches(100.0, [110.0])  # 10% off
     assert _number_matches(4.0864, [4.09])  # abs tolerance guards tiny values
     assert not _number_matches(4.0864, [3.0])
+
+
+def test_evaluate_question_records_invocation_errors():
+    class BoomGraph:
+        def invoke(self, *args, **kwargs):
+            raise RuntimeError("tool_use_failed")
+
+    entry = {
+        "id": "late_delivered_orders",
+        "question": "How many delivered orders were late?",
+        "oracle": "late_delivered_orders",
+    }
+    result = evaluate_question(entry, BoomGraph())
+    assert result["pass"] is False
+    assert "tool_use_failed" in result["error"]

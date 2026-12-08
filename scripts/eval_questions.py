@@ -16,6 +16,9 @@ from multi_agent_ecommerce.logging_setup import setup_logging
 
 
 def main() -> int:
+    # Redirected Windows stdout defaults to cp1252; model answers contain
+    # Unicode spaces (U+202F/U+00A0) that would crash verbose printing.
+    sys.stdout.reconfigure(encoding="utf-8")
     setup_logging()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=None, help="only run the first N questions")
@@ -36,6 +39,8 @@ def main() -> int:
         mark = "PASS" if r["pass"] else "FAIL"
         print(f"[{mark}] {r['id']}")
         if not r["pass"]:
+            if r.get("error"):
+                print(f"       error: {r['error']}")
             if r["missed_numbers"]:
                 print(f"       missing numbers: {r['missed_numbers']}")
             if r["missed_texts"]:
